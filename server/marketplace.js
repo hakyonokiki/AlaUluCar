@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { findCity } from '../lib/cities.js';
+import { hasCoordinates } from '../lib/places.js';
 import { transaction } from './postgres.js';
 
 export function requireValue(condition, message, status = 400) {
@@ -27,7 +28,7 @@ const one = async (db, sql, params) => (await db.query(sql, params)).rows[0];
 const all = async (db, sql, params) => (await db.query(sql, params)).rows;
 const arrival = "r.departure_at + r.duration_minutes * interval '1 minute'";
 const activeSeats = `SELECT COALESCE(sum(b.seats), 0)::int FROM bookings b WHERE b.ride_id = r.id AND b.status IN ('pending', 'confirmed')`;
-const locations = `r.origin, r.destination, r.pickup, r.dropoff, r.origin_zone, r.destination_zone,
+const locations = `r.origin, r.destination, r.pickup, r.dropoff, r.pickup_lat, r.pickup_lon, r.dropoff_lat, r.dropoff_lon, r.origin_zone, r.destination_zone,
   to_char(r.departure_at AT TIME ZONE r.origin_zone, 'YYYY-MM-DD') AS day,
   to_char(r.departure_at AT TIME ZONE r.origin_zone, 'HH24:MI') AS time,
   to_char((${arrival}) AT TIME ZONE r.destination_zone, 'YYYY-MM-DD') AS arrival_day,
@@ -35,6 +36,7 @@ const locations = `r.origin, r.destination, r.pickup, r.dropoff, r.origin_zone, 
   r.duration_minutes AS duration, r.price_kopecks AS price`;
 const rideSummary = `SELECT r.id, ${locations}, r.capacity, r.mode, r.vehicle, r.note, r.stops,
   r.cancelled_at IS NOT NULL AS cancelled, r.cancelled_at IS NULL AND r.departure_at > now() AS open,
+  (${arrival}) <= now() AS finished,
   r.driver_id = $1::bigint AS mine, u.name AS driver, u.photo, (r.capacity - (${activeSeats})) AS available,
   COALESCE(rating.stars, 0) AS rating, rating.count AS rating_count
   FROM rides r JOIN users u ON u.id = r.driver_id
@@ -66,13 +68,13 @@ function canChange(ride) {
 }
 
 async function search(db, params, viewer) {
-  const from = params.get('from') || '';
-  const to = params.get('to') || '';
+  const from = text(params.get('from'), 100, 'Откуда', true);
+  const to = text(params.get('to'), 100, 'Куда', true);
   const day = params.get('day') || '';
   const origin = from ? findCity(from) : null;
   const destination = to ? findCity(to) : null;
-  requireValue((!from || origin) && (!to || destination), 'Выберите города из списка.');
   requireValue(!origin || !destination || origin.name !== destination.name, 'Выберите разные города.');
+  requireValue(!from || !to || from.toLocaleLowerCase('ru') !== to.toLocaleLowerCase('ru'), 'Укажите разные пункты маршрута.');
   requireValue(!day || validDay(day), 'Выберите корректную дату.');
   const seats = whole(params.get('seats') || 1, 1, 4, 'Пассажиры');
   const sort = params.get('sort') || 'time';
@@ -87,12 +89,14 @@ async function search(db, params, viewer) {
     SELECT r.id, r.departure_at, r.price_kopecks, r.duration_minutes FROM rides r
     WHERE r.departure_at > now() AND r.cancelled_at IS NULL
       AND ($2::text IS NULL OR r.origin = $2) AND ($3::text IS NULL OR r.destination = $3)
+      AND ($8::text IS NULL OR strpos(lower(r.pickup), lower($8)) > 0)
+      AND ($9::text IS NULL OR strpos(lower(r.dropoff), lower($9)) > 0)
       AND ($4::date IS NULL OR (r.departure_at AT TIME ZONE r.origin_zone)::date = $4::date)
       AND (NOT $5::boolean OR r.mode = 'instant')
       AND ($1::bigint IS NULL OR r.driver_id <> $1)
       AND r.capacity - (${activeSeats}) >= $6
     ORDER BY ${orders[sort]}, id LIMIT 25 OFFSET $7
-  ) ${rideSummary} JOIN matches ON matches.id = r.id ORDER BY ${orders[sort].split(', ').map(column => `r.${column}`).join(', ')}, r.id`, [viewer, origin?.name, destination?.name, day || null, params.get('instant') === '1', seats, offset]);
+  ) ${rideSummary} JOIN matches ON matches.id = r.id ORDER BY ${orders[sort].split(', ').map(column => `r.${column}`).join(', ')}, r.id`, [viewer, origin?.name, destination?.name, day || null, params.get('instant') === '1', seats, offset, !origin && from || null, !destination && to || null]);
   return { rides: rides.slice(0, 24), nextOffset: rides.length > 24 && offset + 24 <= 20_000 ? offset + 24 : null };
 }
 
@@ -103,16 +107,20 @@ async function publish(db, viewer, input) {
   requireValue(validDay(input.day) && typeof input.time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(input.time), 'Укажите корректную дату и время отправления.');
   requireValue(['instant', 'request'].includes(input.mode), 'Выберите способ подтверждения брони.');
   requireValue(validId(input.key), 'Перезапустите публикацию поездки.');
+  requireValue(input.pickupPoint == null || hasCoordinates(input.pickupPoint), 'Уточните точку посадки на карте.');
+  requireValue(input.dropoffPoint == null || hasCoordinates(input.dropoffPoint), 'Уточните точку высадки на карте.');
   const id = randomUUID();
   const params = [id, viewer, from.name, to.name, from.zone, to.zone,
     text(input.pickup, 150, 'Место встречи'), text(input.dropoff, 150, 'Место высадки'), input.day, input.time,
     whole(input.duration, 5, 1440, 'Время в пути'), whole(input.price, 0, 5_000_000, 'Цена в копейках'),
     whole(input.seats, 1, 4, 'Свободные места'), input.mode, text(input.vehicle, 80, 'Автомобиль'),
-    text(input.note, 600, 'Комментарий', true), text(input.stops, 200, 'Остановки', true), input.key];
+    text(input.note, 600, 'Комментарий', true), text(input.stops, 200, 'Остановки', true), input.key,
+    input.pickupPoint?.lat, input.pickupPoint?.lon, input.dropoffPoint?.lat, input.dropoffPoint?.lon];
   const created = await one(db, `WITH schedule AS (SELECT ($9::date + $10::time) AT TIME ZONE $5 AS departure)
     INSERT INTO rides (id, driver_id, origin, destination, origin_zone, destination_zone, pickup, dropoff,
-      departure_at, duration_minutes, price_kopecks, capacity, mode, vehicle, note, stops, publish_key)
-    SELECT $1, $2, $3, $4, $5, $6, $7, $8, departure, $11, $12, $13, $14, $15, $16, $17, $18
+      departure_at, duration_minutes, price_kopecks, capacity, mode, vehicle, note, stops, publish_key,
+      pickup_lat, pickup_lon, dropoff_lat, dropoff_lon)
+    SELECT $1, $2, $3, $4, $5, $6, $7, $8, departure, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
     FROM schedule WHERE departure > now() AND departure <= now() + interval '1 year'
     ON CONFLICT (driver_id, publish_key) DO NOTHING RETURNING id`, params);
   const published = created || await one(db, 'SELECT id FROM rides WHERE driver_id = $1 AND publish_key = $2', [viewer, input.key]);
@@ -157,6 +165,7 @@ async function myTrips(db, viewer) {
   const [bookings, offers] = await Promise.all([
     all(db, `SELECT b.id, b.ride_id, b.status, b.seats, ${locations}, u.name AS driver,
       r.cancelled_at IS NULL AND r.departure_at > now() AND b.status IN ('pending', 'confirmed') AS can_cancel,
+      (${arrival}) <= now() AS finished,
       b.status = 'confirmed' AND (${arrival}) <= now() AND v.booking_id IS NULL AS can_review
       FROM bookings b JOIN rides r ON r.id = b.ride_id JOIN users u ON u.id = r.driver_id
       LEFT JOIN reviews v ON v.booking_id = b.id WHERE b.passenger_id = $1 ORDER BY r.departure_at DESC`, [viewer]),

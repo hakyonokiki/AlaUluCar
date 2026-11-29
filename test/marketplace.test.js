@@ -39,7 +39,7 @@ test('PostgreSQL: migrations, Russian routes, bookings, permissions and reviews'
   });
   await bootstrap.query(`CREATE SCHEMA ${schema}`);
   await Promise.all([migrate(db), migrate(db)]);
-  assert.equal((await db.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM schema_migrations WHERE name IN ('001_marketplace.sql', '002_ride_coordinates.sql')")).rows[0].count, 2);
   const call = (endpoint, user = null, data) => {
     const url = new URL(endpoint, 'http://localhost/');
     return marketplace(db, { method: data === undefined ? 'GET' : 'POST', path: url.pathname.slice(1).split('/'), query: url.searchParams, user, body: async () => data });
@@ -48,16 +48,20 @@ test('PostgreSQL: migrations, Russian routes, bookings, permissions and reviews'
   assert.deepEqual(await call('profile'), { user: null });
   await assert.rejects(call('rides', null, offer()), { status: 401 });
 
-  const input = offer({ origin: ' екатеринбург ', destination: 'Москва', day: date(), time: '00:10', duration: 240 });
+  const input = offer({ origin: ' екатеринбург ', destination: 'Москва', day: date(), time: '00:10', duration: 240, pickup: 'Железнодорожный вокзал', dropoff: 'Казанский вокзал', pickupPoint: { lat: 56.858, lon: 60.605 }, dropoffPoint: { lat: 55.773, lon: 37.655 } });
+  await assert.rejects(call('rides', driver, { ...input, pickupPoint: { lat: 156, lon: 60 } }), { status: 400 });
   const [ride, duplicate] = await Promise.all([call('rides', driver, input), call('rides', driver, input)]);
   assert.equal(ride.id, duplicate.id);
   assert.equal(ride.origin, 'Екатеринбург');
   assert.equal(ride.day, input.day);
   assert.equal(ride.time, '00:10');
   assert.equal(ride.arrival_time, '02:10');
+  assert.equal(ride.pickup_lat, input.pickupPoint.lat);
+  assert.equal(ride.dropoff_lon, input.dropoffPoint.lon);
   const ridePath = `rides/${ride.id}`;
   const search = `rides?${new URLSearchParams({ from: 'ЕКАТЕРИНБУРГ', to: 'москва', day: input.day, seats: '2' })}`;
   assert.deepEqual((await call(search)).rides.map(row => row.id), [ride.id]);
+  assert.deepEqual((await call(`rides?${new URLSearchParams({ from: 'вокзал', to: 'Казанский' })}`)).rides.map(row => row.id), [ride.id]);
   assert.equal((await call(search, driver)).rides.length, 0);
   await assert.rejects(call(`${ridePath}/book`, driver, { seats: 1 }), { status: 409 });
 

@@ -2,12 +2,14 @@
 
 import Script from 'next/script';
 import { useCallback, useEffect, useState } from 'react';
+import { readStoredList, saveStoredList } from '../lib/places.js';
 import { Icon } from './icons.jsx';
-import { Avatar, Button, Empty, Header, Home, Login, Modal, PageTitle, RideCard, SearchForm, SectionTitle, api, blankSearch, dateTitle, money, seatsTitle } from './ui.jsx';
+import { Avatar, Button, Empty, Navigation, Home, Login, Modal, PageTitle, RideCard, SearchForm, SectionTitle, api, blankSearch, dateTitle, money, seatsTitle } from './ui.jsx';
 import { Conversation, Inbox, Publish, RideDetail, Route, Trips } from './workflows.jsx';
 
-const names = { detail: 'Поездка', trips: 'Мои поездки', inbox: 'Сообщения', conversation: 'Чат', profile: 'Профиль', publish: 'Предложить поездку' };
+const names = { detail: 'Поездка', trips: 'Ваши поездки', inbox: 'Входящие', conversation: 'Чат', profile: 'Профиль', publish: 'Предложить поездку' };
 const start = [{ page: 'home' }];
+const historyKey = 'alaulucar.search-history.v1';
 
 function useRemote(path, initData, revision = 0) {
   const key = path ? `${path}:${initData}:${revision}` : '';
@@ -69,11 +71,12 @@ function RideList({ search, title, initData, onOpen }) {
   </section>;
 }
 
-export default function Market({ botName }) {
+export default function Market({ botName, geocoding }) {
   const [screens, setScreens] = useState(start);
   const [initData, setInitData] = useState('');
   const [criteria, setCriteria] = useState(blankSearch);
-  const [tripTab, setTripTab] = useState('bookings');
+  const [history, setHistory] = useState([]);
+  const [tripTab, setTripTab] = useState('upcoming');
   const [revision, setRevision] = useState(0);
   const [modal, setModal] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -81,10 +84,10 @@ export default function Market({ botName }) {
   const { page, id } = screens.at(-1);
   const profile = useRemote('profile', initData, revision);
   const user = profile.data?.user;
-  const featured = useRemote(page === 'home' ? 'rides' : '', initData, revision);
   const path = page === 'detail' ? `rides/${id}` : page === 'trips' ? 'trips' : page === 'inbox' ? 'conversations' : page === 'conversation' ? `conversations/${id}` : '';
   const remote = useRemote(page === 'detail' || user ? path : '', initData, revision);
   const refresh = () => setRevision(current => current + 1);
+  useEffect(() => { setHistory(readStoredList(historyKey)); }, []);
 
   const boot = useCallback(() => {
     const tg = window.Telegram?.WebApp;
@@ -138,18 +141,24 @@ export default function Market({ botName }) {
 
   function search(options) {
     setCriteria(options);
+    if (options.from && options.to) {
+      const recent = history.filter(item => item.from !== options.from || item.to !== options.to);
+      const next = [options, ...recent].slice(0, 6);
+      setHistory(next);
+      saveStoredList(historyKey, next);
+    }
     if (page !== 'results') go('results', undefined, true);
   }
 
   function notify(text) { setNotice({ text }); }
-  const apiCall = (endpoint, data) => api(endpoint, { initData, data });
+  const apiCall = useCallback((endpoint, data, signal) => api(endpoint, { initData, data, signal }), [initData]);
   const openRide = rideId => go('detail', rideId, true);
   const openChat = chatId => go('conversation', chatId, true);
   const backLink = screens.length > 1 ? back : undefined;
 
   async function publish(payload) {
     await apiCall('rides', payload);
-    setTripTab('offers');
+    setTripTab('upcoming');
     refresh();
     notify('Поездка опубликована.');
     go('trips');
@@ -161,7 +170,7 @@ export default function Market({ botName }) {
       submit: async () => {
         const booking = await apiCall(`rides/${ride.id}/book`, { seats });
         notify(booking.status === 'pending' ? 'Заявка отправлена водителю.' : 'Места забронированы.');
-        setTripTab('bookings');
+        setTripTab('upcoming');
         refresh();
         go('trips', undefined, true);
       } });
@@ -185,17 +194,17 @@ export default function Market({ botName }) {
   }
 
   let content;
-  if (page === 'home') content = <Home criteria={criteria} onSearch={search} onOpen={openRide} featured={featured} onPublish={() => go('publish')} />;
+  if (page === 'home') content = <Home criteria={criteria} onSearch={search} history={history} user={user} />;
   else if (page === 'results') content = <RideResults key={JSON.stringify(criteria)} criteria={criteria} initData={initData} back={backLink} onSearch={search} onOpen={openRide} />;
   else if (page !== 'detail' && !user && profile.error) content = <Empty icon="info" title="Не удалось войти" note={profile.error}><Button onClick={refresh}>Повторить</Button></Empty>;
   else if (page !== 'detail' && !profile.data) content = <p className="loader" role="status">Проверяем вход…</p>;
   else if (page !== 'detail' && !user) content = <><PageTitle title={names[page]} back={backLink} /><Login botName={botName} /></>;
-  else if (page === 'publish') content = <Publish onPublish={publish} back={backLink} />;
+  else if (page === 'publish') content = <Publish onPublish={publish} back={backLink} request={apiCall} geocoding={geocoding} />;
   else if (page === 'profile') content = <div className="narrow"><PageTitle title="Профиль" back={backLink} /><section className="surface detail-section"><div className="driver-detail"><Avatar name={user.name} photo={user.photo} large /><div><h2>{user.name}</h2><p>Аккаунт Telegram</p></div></div><p className="info-line"><Icon name="star" size={18} /> {user.rating_count ? `${user.rating.toFixed(1)} · оценок ${user.rating_count}` : 'Пока нет оценок водителя'}</p></section></div>;
   else if (remote.error) content = <><PageTitle title={names[page]} back={backLink} /><Empty icon="info" title="Не удалось загрузить страницу" note={remote.error}><Button onClick={refresh}>Повторить</Button></Empty></>;
   else if (!remote.data) content = <><PageTitle title={names[page]} back={backLink} /><p className="loader" role="status">Загружаем…</p></>;
   else if (page === 'detail') content = <RideDetail key={id} ride={remote.data} initialSeats={criteria.seats} user={user} back={backLink} onBook={seats => askBooking(remote.data, seats)} onMessage={messageDriver} onTrips={() => go('trips', undefined, true)} onLogin={() => go('profile', undefined, true)} />;
-  else if (page === 'trips') content = <Trips data={remote.data} tab={tripTab} setTab={setTripTab} onOpen={openRide} onBrowse={() => go('home')} onPublish={() => go('publish')} action={tripAction} back={backLink} />;
+  else if (page === 'trips') content = <Trips data={remote.data} tab={tripTab} setTab={setTripTab} onOpen={openRide} onBrowse={() => go('home')} action={tripAction} back={backLink} />;
   else if (page === 'inbox') content = <Inbox chats={remote.data} onOpen={openChat} back={backLink} />;
   else if (page === 'conversation') {
     const chat = chatOverride?.id === id ? chatOverride : remote.data;
@@ -209,8 +218,8 @@ export default function Market({ botName }) {
 
   return <>
     <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" onReady={boot} />
-    <Header page={page} user={user} go={next => go(next)} />
     <main className="container" id="main">{content}</main>
+    <Navigation page={page} go={next => go(next)} />
     {notice && <div className="toast" role="status" aria-live="polite">{notice.text}</div>}
     {modal && <Modal title={modal.title} onClose={() => setModal(null)} submitText={modal.submitText} onSubmit={modal.submit} danger={modal.danger}>
       {modal.text && <p>{modal.text}</p>}

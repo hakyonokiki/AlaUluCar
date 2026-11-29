@@ -1,3 +1,4 @@
+import 'leaflet/dist/leaflet.css';
 import '../public/styles.css';
 
 export const metadata = {

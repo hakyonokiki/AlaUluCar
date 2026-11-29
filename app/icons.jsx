@@ -5,6 +5,7 @@ const paths = {
   chat: '<path d="M20 11.5a7 7 0 0 1-7 7H5l1-3a7 7 0 1 1 14-4Z"/><path d="M9 12h6"/>',
   user: '<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/>',
   pin: '<path d="M19 10c0 5-7 10-7 10s-7-5-7-10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.2"/>',
+  locate: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
   circle: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   calendar: '<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16"/>',
   swap: '<path d="M4 9h15m-4-4 4 4-4 4M20 15H5m4-4-4 4 4 4"/>',
