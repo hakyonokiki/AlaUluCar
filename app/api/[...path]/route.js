@@ -1,4 +1,4 @@
-import { telegramUser } from '../../../server/auth.js';
+import { httpOrigin, telegramUser } from '../../../server/auth.js';
 import { beauty, readPhoto, requireValue, savePhoto } from '../../../server/beauty.js';
 import { pool } from '../../../server/postgres.js';
 
@@ -50,8 +50,16 @@ async function handle(request, context) {
     const url = new URL(request.url);
     const method = request.method;
     const origin = request.headers.get('origin');
-    const appOrigin = process.env.APP_ORIGIN || url.origin;
-    if (method === 'POST' && origin) requireValue(origin === appOrigin, 'Недопустимый источник запроса.', 403);
+    if (method === 'POST' && origin) {
+      const appOrigin = httpOrigin(process.env.APP_ORIGIN?.trim() || url.origin);
+      if (origin !== appOrigin) {
+        console.warn('AlaUlu rejected POST origin', {
+          expected: appOrigin?.slice(0, 255) || '(invalid APP_ORIGIN)',
+          received: httpOrigin(origin) === origin ? origin.slice(0, 255) : '(invalid Origin)'
+        });
+        requireValue(false, 'Недопустимый источник запроса.', 403);
+      }
+    }
     if (method === 'GET' && path.length === 2 && path[0] === 'photos') {
       const photo = await readPhoto(pool(), path[1]);
       return new Response(photo.photo_data, { headers: { 'Content-Type': photo.photo_type, 'Cache-Control': 'public, max-age=3600' } });

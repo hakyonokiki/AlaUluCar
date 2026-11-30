@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { experienceText, profileExperience } from '../lib/experience.js';
 import { findStation } from '../lib/metro.js';
 import { Icon } from './icons.jsx';
 
@@ -34,14 +35,10 @@ export function Rating({ value, count = 0 }) {
   return <span className="rating"><Icon name="star" size={17} />{count ? <><strong>{Number(value).toFixed(1).replace('.', ',')}</strong><span>({count})</span></> : <span>Пока без оценок</span>}</span>;
 }
 
-export function yearsText(years) {
-  const last = years % 10;
-  const word = years % 100 >= 11 && years % 100 <= 14 ? 'лет' : last === 1 ? 'год' : last >= 2 && last <= 4 ? 'года' : 'лет';
-  return `${years} ${word}`;
-}
-
-export function Experience({ years }) {
-  return years == null ? null : <span className="pill">Стаж {yearsText(years)}</span>;
+export function Experience({ profile }) {
+  const months = profileExperience(profile);
+  if (months == null) return null;
+  return <span className="pill">{months > 0 ? `Стаж ${experienceText(months)}` : experienceText(months)}</span>;
 }
 
 export function Station({ id }) {

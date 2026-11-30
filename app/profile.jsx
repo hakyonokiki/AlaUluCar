@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { experienceOptions, experienceText, maxExperienceMonths, profileExperience } from '../lib/experience.js';
 import { specialties, specialtyLabel } from '../lib/specialties.js';
-import { Avatar, ErrorNotice, Experience, Field, Rating, roles, yearsText } from './beauty-ui.jsx';
+import { Avatar, ErrorNotice, Experience, Field, Rating, roles } from './beauty-ui.jsx';
 import { Icon } from './icons.jsx';
 import { useAction } from './use-action.js';
 
@@ -47,7 +48,7 @@ export function ProfileForm({ api, user, profile, role, step, onStep, onDone, on
     name: profile?.name || (master ? user?.name || '' : ''),
     specialties: profile?.specialties || [],
     extraSkills: profile?.extra_skills || (profile?.specialties?.length ? '' : profile?.skills || ''),
-    experience: profile?.experience ?? 0,
+    experienceMonths: profileExperience(profile) ?? 0,
     address: profile?.address || '',
     description: profile?.description || ''
   }));
@@ -55,6 +56,7 @@ export function ProfileForm({ api, user, profile, role, step, onStep, onDone, on
   const [preview, setPreview] = useState('');
   const [stepError, setStepError] = useState('');
   const [saveLabel, setSaveLabel] = useState('Сохраняем профиль');
+  const experienceLabel = experienceText(draft.experienceMonths);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -132,9 +134,11 @@ export function ProfileForm({ api, user, profile, role, step, onStep, onDone, on
           <Field name="extraSkills" label="Другие навыки" multiline maxLength={500} value={draft.extraSkills} onChange={event => update('extraSkills', event.target.value)} placeholder="Укажите то, чего нет в списке" />
         </> : <Field name="address" label="Адрес салона" required minLength={3} maxLength={200} value={draft.address} onChange={event => update('address', event.target.value)} placeholder="Москва, улица и номер дома" />)}
         {step === 2 && master && <label className="experience-control">
-          <span>Стаж в годах</span><output htmlFor="profile-experience">{draft.experience ? yearsText(draft.experience) : 'Без опыта'}</output>
-          <input id="profile-experience" name="experience" aria-label="Стаж в годах" aria-valuetext={draft.experience ? yearsText(draft.experience) : 'Без опыта'} type="range" min="0" max="70" step="1" value={draft.experience} onChange={event => update('experience', Number(event.target.value))} />
-          <span className="range-labels" aria-hidden="true"><span>0</span><span>35</span><span>70</span></span>
+          <span>Стаж</span><output htmlFor="profile-experience">{experienceLabel}</output>
+          <input id="profile-experience" aria-label="Стаж" aria-valuetext={experienceLabel} type="range" min="0"
+            max={experienceOptions.length - 1} step="1" value={experienceOptions.indexOf(draft.experienceMonths)}
+            onChange={event => update('experienceMonths', experienceOptions[event.target.valueAsNumber])} />
+          <span className="range-labels" aria-hidden="true"><span>Без опыта</span><span>1 год</span><span>{experienceText(maxExperienceMonths)}</span></span>
         </label>}
         {last && <Field name="description" label={master ? 'Расскажите о себе' : 'Расскажите о салоне'} multiline maxLength={1000} value={draft.description} onChange={event => update('description', event.target.value)} placeholder={master ? 'С чем любите работать и какие смены ищете' : 'Как устроена работа в вашем салоне'} />}
       </fieldset>
@@ -171,7 +175,7 @@ export function PublicProfile({ data, edit, work, preview }) {
   return <section className="detail-page">
     <div className="profile-head panel"><Avatar name={data.name} src={data.photo} large /><div>
       <p className="eyebrow">{roles[data.role]}</p><h1>{data.name}</h1>
-      <div className="profile-meta"><Rating value={data.rating} count={data.review_count} /><Experience years={data.experience} /></div>
+      <div className="profile-meta"><Rating value={data.rating} count={data.review_count} /><Experience profile={data} /></div>
     </div></div>
     {edit && <div className="profile-actions">
       <button className="button primary" type="button" onClick={edit}>Редактировать профиль</button>

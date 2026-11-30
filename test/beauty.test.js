@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import pg from 'pg';
+import { POST } from '../app/api/[...path]/route.js';
 import { migrate } from '../db/migrate.js';
+import { experienceOptions, experienceText, profileExperience } from '../lib/experience.js';
 import { findStation, isDate, metroLines } from '../lib/metro.js';
 import { telegramUser } from '../server/auth.js';
 import { beauty, readPhoto, savePhoto } from '../server/beauty.js';
@@ -44,6 +46,35 @@ test('metro keys are unambiguous and calendar rejects impossible dates', () => {
   assert.equal(isDate('2026-02-29'), false);
 });
 
+test('POST accepts the configured HTTPS origin and diagnoses other origins before accessing PostgreSQL', async t => {
+  const previousOrigin = process.env.APP_ORIGIN;
+  t.after(() => {
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+  });
+  process.env.APP_ORIGIN = 'https://alaulu.example.com/';
+  const warn = t.mock.method(console, 'warn', () => {});
+  const post = origin => POST(new Request('http://web:3000/api/me', {
+    method: 'POST', headers: { origin }
+  }), { params: { path: ['me'] } });
+  assert.equal((await post('https://alaulu.example.com')).status, 401);
+  assert.equal((await post('http://alaulu.example.com')).status, 403);
+  assert.deepEqual(warn.mock.calls[0].arguments[1], { expected: 'https://alaulu.example.com', received: 'http://alaulu.example.com' });
+  assert.equal((await post('null')).status, 403);
+});
+
+test('experience progresses through months and stops at ten years', () => {
+  assert.deepEqual(experienceOptions.slice(10, 14), [10, 11, 12, 24]);
+  assert.equal(experienceOptions.at(-1), 120);
+  assert.equal(experienceText(0), 'Без опыта');
+  assert.equal(experienceText(4), '4 месяца');
+  assert.equal(experienceText(11), '11 месяцев');
+  assert.equal(experienceText(12), '1 год');
+  assert.equal(experienceText(120), '10 лет');
+  assert.equal(profileExperience({ experience: 70, experience_months: null }), 120);
+  assert.equal(profileExperience({ experience: null, experience_months: null }), null);
+});
+
 test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip: !process.env.TEST_DATABASE_URL && 'TEST_DATABASE_URL is not configured' }, async t => {
   const connectionString = process.env.TEST_DATABASE_URL;
   const bootstrap = new pg.Pool({ connectionString });
@@ -56,7 +87,7 @@ test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip:
   });
   await bootstrap.query(`CREATE SCHEMA ${schema}`);
   await Promise.all([migrate(db), migrate(db)]);
-  assert.equal((await db.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 4);
+  assert.equal((await db.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 5);
 
   const call = (endpoint, user = null, data) => {
     const url = new URL(endpoint, 'http://localhost/');
@@ -71,10 +102,15 @@ test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip:
   await assert.rejects(call('shifts', null, draft()), { status: 401 });
 
   const salonProfile = await create(salon, { role: 'salon', name: 'Салон Сирень', address: 'Мясницкая, 24' });
+  assert.equal(salonProfile.experience_months, null);
   const profile = await create(master, { role: 'master', skills: 'Укладки', experience: '6' });
   assert.equal(profile.extra_skills, 'Укладки');
+  assert.equal(profile.experience_months, 72);
+  await assert.rejects(create(master, { role: 'master', skills: 'Укладки', experience: 11 }), { status: 400 });
+  await assert.rejects(create(master, { role: 'master', skills: 'Укладки', experienceMonths: 121 }), { status: 400 });
   await assert.rejects(create(other, { role: 'master', specialties: ['other'], experience: 7 }), { status: 400 });
-  const otherProfile = await create(other, { role: 'master', specialties: ['haircut', 'color', 'haircut'], extraSkills: 'Сложные техники', experience: 7 });
+  const otherProfile = await create(other, { role: 'master', specialties: ['haircut', 'color', 'haircut'], extraSkills: 'Сложные техники', experienceMonths: 7 });
+  assert.equal(otherProfile.experience_months, 7);
   assert.deepEqual(otherProfile.specialties, ['haircut', 'color']);
   assert.equal(otherProfile.skills, 'Стрижки, Окрашивание волос, Сложные техники');
   await assert.rejects(call('account'), { status: 401 });
@@ -95,7 +131,9 @@ test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip:
 
   const [first, second] = await Promise.all([apply(shift, master), apply(shift, other)]);
   assert.equal((await apply(shift, master)).id, first.id);
-  assert.equal((await call('work', salon))[0].applications.length, 2);
+  const applicants = (await call('work', salon))[0].applications;
+  assert.equal(applicants.length, 2);
+  assert.equal(applicants.find(candidate => candidate.id === second.id).experience_months, 7);
   await assert.rejects(act(first, 'accept', master), { status: 404 });
   const accepted = await Promise.allSettled([act(first, 'accept', salon), act(second, 'accept', salon)]);
   assert.equal(accepted.filter(result => result.status === 'fulfilled').length, 1);

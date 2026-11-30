@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { experienceOptions, maxExperienceMonths, maxExperienceYears, monthsInYear } from '../lib/experience.js';
 import { findStation, metroLines, isDate } from '../lib/metro.js';
 import { specialties, specialtyLabel } from '../lib/specialties.js';
 import { transaction } from './postgres.js';
@@ -27,7 +28,7 @@ function whole(value, min, max, label) {
 }
 
 const image = `CASE WHEN p.photo_version IS NULL THEN p.photo_url ELSE '/api/photos/' || p.id::text || '?v=' || p.photo_version::text END`;
-const profileSummary = `p.id, p.role, p.name, p.description, p.skills, p.specialties, p.extra_skills, p.experience, p.address, ${image} AS photo`;
+const profileSummary = `p.id, p.role, p.name, p.description, p.skills, p.specialties, p.extra_skills, p.experience, p.experience_months, p.address, ${image} AS photo`;
 const withRating = `LEFT JOIN LATERAL (SELECT avg(stars)::float AS rating, count(*)::int AS review_count FROM beauty_reviews WHERE target_id = p.id) r ON true`;
 const publicProfile = `SELECT ${profileSummary}, r.rating, r.review_count FROM beauty_profiles p ${withRating}`;
 const timeFields = `s.starts_at, s.ends_at, s.station_id, s.line_id,
@@ -63,18 +64,25 @@ async function saveProfile(db, user, input) {
   requireValue(['salon', 'master'].includes(input.role), 'Выберите роль.');
   const master = input.role === 'master';
   const { selected, extra, skills } = skillFields(input, master);
+  let experienceMonths = null;
+  if (master) {
+    experienceMonths = input.experienceMonths === undefined
+      ? whole(input.experience, 0, maxExperienceYears, 'Стаж') * monthsInYear
+      : whole(input.experienceMonths, 0, maxExperienceMonths, 'Стаж в месяцах');
+    requireValue(experienceOptions.includes(experienceMonths), 'Выберите стаж из значений на слайдере.');
+  }
   const values = [randomUUID(), user.id, input.role,
     text(input.name, { label: 'Имя или название', min: 2, max: 100 }),
     text(input.description, { label: 'О себе', max: 1000 }),
     skills,
-    master ? whole(input.experience, 0, 70, 'Стаж') : null,
-    master ? '' : text(input.address, { label: 'Адрес салона', min: 3, max: 200 }), user.photo || '', selected, extra];
+    master ? Math.floor(experienceMonths / monthsInYear) : null,
+    master ? '' : text(input.address, { label: 'Адрес салона', min: 3, max: 200 }), user.photo || '', selected, extra, experienceMonths];
   return transaction(db, async client => {
     await client.query('INSERT INTO users (id, name, photo) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING', [user.id, user.name, user.photo || '']);
-    const saved = await one(client, `INSERT INTO beauty_profiles (id, user_id, role, name, description, skills, experience, address, photo_url, specialties, extra_skills)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (user_id) DO UPDATE SET name=EXCLUDED.name,
+    const saved = await one(client, `INSERT INTO beauty_profiles (id, user_id, role, name, description, skills, experience, address, photo_url, specialties, extra_skills, experience_months)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (user_id) DO UPDATE SET name=EXCLUDED.name,
       description=EXCLUDED.description, skills=EXCLUDED.skills, experience=EXCLUDED.experience, address=EXCLUDED.address,
-      specialties=EXCLUDED.specialties, extra_skills=EXCLUDED.extra_skills
+      specialties=EXCLUDED.specialties, extra_skills=EXCLUDED.extra_skills, experience_months=EXCLUDED.experience_months
       WHERE beauty_profiles.role = EXCLUDED.role RETURNING id`, values);
     conflict(saved, 'Роль закреплена за этим профилем.');
     return ownProfile(client, user);
@@ -215,7 +223,7 @@ async function myShifts(db, profile) {
   }
   const shifts = await many(db, `${shiftSummary} WHERE s.salon_id=$1 ORDER BY s.starts_at DESC`, [profile.id]);
   if (!shifts.length) return [];
-  const candidates = await many(db, `SELECT a.id, a.shift_id, a.status, p.id AS master_id, p.name, p.skills, p.experience, ${image} AS photo,
+  const candidates = await many(db, `SELECT a.id, a.shift_id, a.status, p.id AS master_id, p.name, p.skills, p.experience, p.experience_months, ${image} AS photo,
     r.rating, r.review_count, (a.status='confirmed' AND s.ends_at <= now() AND s.cancelled_at IS NULL AND v.application_id IS NULL) AS can_review
     FROM beauty_applications a JOIN beauty_shifts s ON s.id=a.shift_id JOIN beauty_profiles p ON p.id=a.master_id ${withRating}
     LEFT JOIN beauty_reviews v ON v.application_id=a.id AND v.author_id=$2 WHERE a.shift_id=ANY($1::uuid[])

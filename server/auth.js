@@ -2,6 +2,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
 
+export function httpOrigin(value) {
+  const url = URL.parse(value);
+  return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.origin : null;
+}
+
 function matches(expected, hash) {
   return typeof hash === 'string' && /^[a-f\d]{64}$/i.test(hash) && timingSafeEqual(expected, Buffer.from(hash, 'hex'));
 }

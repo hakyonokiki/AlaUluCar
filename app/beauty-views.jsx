@@ -164,7 +164,7 @@ function WorkItem({ shift, salon, openShift, openProfile, answer, cancelShift })
       {shift.applications.length ? shift.applications.map(candidate => <div key={candidate.id} className="candidate">
         <button type="button" className="person-link" onClick={() => openProfile(candidate.master_id)}><Avatar name={candidate.name} src={candidate.photo} />
           <span><strong>{candidate.name}</strong><span className="small muted">{candidate.skills}</span></span><Icon name="chevron" size={18} /></button>
-        <div className="inline-actions"><Experience years={candidate.experience} /><Rating value={candidate.rating} count={candidate.review_count} /></div>
+        <div className="inline-actions"><Experience profile={candidate} /><Rating value={candidate.rating} count={candidate.review_count} /></div>
         <ApplicationControls applicant={candidate} open={shift.open} salon answer={answer} available={shift.available} />
       </div>) : <p className="muted">Откликов пока нет.</p>}
     </> : <ApplicationControls applicant={{ id: shift.application_id, status: shift.status, can_review: shift.can_review }} open={shift.open} answer={answer} />}

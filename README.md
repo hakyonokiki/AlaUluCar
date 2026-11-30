@@ -58,7 +58,7 @@ docker exec ИМЯ_DB psql -U alaulucar -d alaulucar -c 'SELECT count(*) FROM be
 
 В выводе `docker inspect` должна быть строка вида `volume <проект>_postgres /var/lib/postgresql`. Это путь данных для образа `postgres:18`. При обновлениях используйте тот же Compose-проект и имя тома. Команда `docker compose down -v` удаляет том вместе с данными. [Документация Docker для PostgreSQL 18](https://docs.docker.com/guides/postgresql/immediate-setup-and-data-persistence/)
 
-Том обеспечивает сохранность данных при замене контейнера. Если профиль зависает в момент сохранения, проверьте логи `web` и `db` в Dokploy сразу после повторной попытки. При ответе `403` проверьте `APP_ORIGIN`: нужен тот же публичный HTTPS-origin, что в BotFather. При `401` заново откройте Mini App через бота и проверьте его токен. Если запрос к `beauty_profiles` сообщает, что таблицы нет, проверьте запуск миграций в логах `web`. [Настройки Docker Compose в Dokploy](https://docs.dokploy.com/docs/core/docker-compose)
+Том обеспечивает сохранность данных при замене контейнера. Если профиль зависает в момент сохранения, проверьте логи `web` и `db` в Dokploy сразу после повторной попытки. При ошибке «Недопустимый источник запроса» (`403`) сравните `APP_ORIGIN` в **Environment** с публичным адресом Mini App в BotFather. Схема, домен и порт должны совпадать. После изменения нажмите **Deploy**. В логах `web` запись `AlaUlu rejected POST origin` показывает ожидаемый и полученный origin. При `401` заново откройте Mini App через бота и проверьте его токен. Если запрос к `beauty_profiles` сообщает, что таблицы нет, проверьте запуск миграций в логах `web`. [Настройки Docker Compose в Dokploy](https://docs.dokploy.com/docs/core/docker-compose)
 
 ## Проверки
 
