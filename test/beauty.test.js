@@ -38,6 +38,8 @@ test('metro keys are unambiguous and calendar rejects impossible dates', () => {
   assert.equal(keys.length, new Set(keys).size);
   assert.equal(findStation(station).name, 'Чистые пруды');
   assert.equal(findStation(station).line.id, '1');
+  assert.equal(findStation('14:москва-сити').line.stations.length, 31);
+  assert.equal(findStation('17:бульвар генерала карбышева').line.stations.length, 5);
   assert.equal(isDate('2028-02-29'), true);
   assert.equal(isDate('2026-02-29'), false);
 });
@@ -54,7 +56,7 @@ test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip:
   });
   await bootstrap.query(`CREATE SCHEMA ${schema}`);
   await Promise.all([migrate(db), migrate(db)]);
-  assert.equal((await db.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 3);
+  assert.equal((await db.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 4);
 
   const call = (endpoint, user = null, data) => {
     const url = new URL(endpoint, 'http://localhost/');
@@ -70,7 +72,12 @@ test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip:
 
   const salonProfile = await create(salon, { role: 'salon', name: 'Салон Сирень', address: 'Мясницкая, 24' });
   const profile = await create(master, { role: 'master', skills: 'Укладки', experience: '6' });
-  const otherProfile = await create(other, { role: 'master', skills: 'Стрижки', experience: 7 });
+  assert.equal(profile.extra_skills, 'Укладки');
+  await assert.rejects(create(other, { role: 'master', specialties: ['other'], experience: 7 }), { status: 400 });
+  const otherProfile = await create(other, { role: 'master', specialties: ['haircut', 'color', 'haircut'], extraSkills: 'Сложные техники', experience: 7 });
+  assert.deepEqual(otherProfile.specialties, ['haircut', 'color']);
+  assert.equal(otherProfile.skills, 'Стрижки, Окрашивание волос, Сложные техники');
+  await assert.rejects(call('account'), { status: 401 });
   await assert.rejects(create(master, { role: 'salon', address: 'Мясницкая, 24' }), { status: 409 });
   await assert.rejects(call('shifts', master, draft()), { status: 403 });
   await assert.rejects(call('shifts', salon, draft({ day: '2026-02-29' })), { status: 400 });
@@ -116,6 +123,11 @@ test('PostgreSQL: migrate, publish, filter, confirm, review and cancel', { skip:
   assert.equal(reviewedSalon.rating, 5);
   assert.equal(reviewedSalon.review_count, 1);
   assert.equal(reviewedMaster.reviews[0].comment, 'Хорошая работа');
+  assert.equal(reviewedMaster.written_reviews, undefined);
+  const account = await call('account', winner);
+  assert.equal(account.reviews[0].author_id, salonProfile.id);
+  assert.equal(account.written_reviews[0].comment, 'Отличный салон');
+  assert.equal(account.written_reviews[0].target_id, salonProfile.id);
 
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1EAAAAASUVORK5CYII=', 'base64');
   await assert.rejects(savePhoto(db, winner, 'image/svg+xml', png), { status: 400 });

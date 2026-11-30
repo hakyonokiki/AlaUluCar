@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { findStation, metroLines, todayMoscow } from '../lib/metro.js';
+import { findStation } from '../lib/metro.js';
 import { Icon } from './icons.jsx';
 
 const dates = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', weekday: 'short', timeZone: 'UTC' });
@@ -11,7 +11,7 @@ export const statusText = { pending: 'На рассмотрении', confirmed:
 export const roles = { master: 'Мастер', salon: 'Салон' };
 
 export function Brand() {
-  return <span className="brand"><img src="/favicon.svg" width="31" height="31" alt="" /> AlaUlu</span>;
+  return <span className="brand">AlaUlu</span>;
 }
 
 export function LinkButton({ icon, children, ...props }) {
@@ -34,11 +34,14 @@ export function Rating({ value, count = 0 }) {
   return <span className="rating"><Icon name="star" size={17} />{count ? <><strong>{Number(value).toFixed(1).replace('.', ',')}</strong><span>({count})</span></> : <span>Пока без оценок</span>}</span>;
 }
 
-export function Experience({ years }) {
-  if (years == null) return null;
+export function yearsText(years) {
   const last = years % 10;
   const word = years % 100 >= 11 && years % 100 <= 14 ? 'лет' : last === 1 ? 'год' : last >= 2 && last <= 4 ? 'года' : 'лет';
-  return <span className="pill">Стаж {years} {word}</span>;
+  return `${years} ${word}`;
+}
+
+export function Experience({ years }) {
+  return years == null ? null : <span className="pill">Стаж {yearsText(years)}</span>;
 }
 
 export function Station({ id }) {
@@ -46,50 +49,8 @@ export function Station({ id }) {
   return station && <span className="station"><span className="metro-dot" style={{ backgroundColor: station.line.color }} />{station.name}</span>;
 }
 
-export function MetroFields({ line, station, onChange, required = false }) {
-  const branch = metroLines.find(item => item.id === line);
-  return <>
-    <label className="field"><span>Линия метро</span><select name="line" value={line} onChange={event => onChange(event.target.value, '')} required={required}>
-      <option value="">{required ? 'Выберите линию' : 'Все линии'}</option>
-      {metroLines.map(item => <option key={item.id} value={item.id}>{item.number} · {item.name}</option>)}
-    </select></label>
-    <label className="field"><span>Станция</span><select name="station" value={station} onChange={event => onChange(line, event.target.value)} disabled={!branch} required={required}>
-      <option value="">{required ? 'Выберите станцию' : 'Все станции'}</option>
-      {branch?.stations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select></label>
-  </>;
-}
-
-const months = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const dayLabel = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'full', timeZone: 'UTC' });
-const toDay = date => date.toISOString().slice(0, 10);
-
-export function Calendar({ selected, onChange, onClose }) {
-  const today = todayMoscow();
-  const [month, setMonth] = useState(() => (selected || today).slice(0, 7));
-  const [year, number] = month.split('-').map(Number);
-  const start = new Date(Date.UTC(year, number - 1, 1));
-  const count = new Date(Date.UTC(year, number, 0)).getUTCDate();
-  const offset = (start.getUTCDay() + 6) % 7;
-  const nextYear = `${Number(today.slice(0, 4)) + 1}${today.slice(4, 7)}`;
-  const move = amount => setMonth(toDay(new Date(Date.UTC(year, number - 1 + amount, 1))).slice(0, 7));
-  return <section className="calendar" aria-label="Календарь">
-    <div className="calendar-heading">
-      <button type="button" className="icon-button" aria-label="Предыдущий месяц" disabled={month <= today.slice(0, 7)} onClick={() => move(-1)}><Icon name="back" size={18} /></button>
-      <strong aria-live="polite">{months.format(start)}</strong>
-      <button type="button" className="icon-button" aria-label="Следующий месяц" disabled={month >= nextYear} onClick={() => move(1)}><Icon name="chevron" size={18} /></button>
-    </div>
-    <div className="calendar-days">
-      {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(day => <span key={day}>{day}</span>)}
-      {Array.from({ length: offset }, (_, i) => <span key={`blank-${i}`} />)}
-      {Array.from({ length: count }, (_, i) => {
-        const date = new Date(Date.UTC(year, number - 1, i + 1));
-        const day = toDay(date);
-        return <button type="button" key={day} aria-label={dayLabel.format(date)} aria-pressed={day === selected} disabled={day < today} onClick={() => { onChange(day); onClose(); }}>{i + 1}</button>;
-      })}
-    </div>
-    <LinkButton onClick={() => { onChange(''); onClose(); }}>Любая дата</LinkButton>
-  </section>;
+export function Field({ name, label, multiline, ...props }) {
+  return <label className="field"><span>{label}</span>{multiline ? <textarea name={name} rows={3} {...props} /> : <input name={name} {...props} />}</label>;
 }
 
 export function Empty({ icon = 'calendar', title, children }) {

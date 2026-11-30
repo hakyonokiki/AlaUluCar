@@ -1,40 +1,39 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { todayMoscow } from '../lib/metro.js';
+import { useState } from 'react';
+import { MetroFilterFields, PickerField } from './pickers.jsx';
+import { useAction } from './use-action.js';
 import { Icon } from './icons.jsx';
 import { useApiResource } from './use-api-resource.js';
-import { Avatar, Brand, Calendar, Empty, ErrorNotice, Experience, formatDate, Heading, LinkButton, Loading, MetroFields, money, Rating, roles, ShiftCard, Station, statusText } from './beauty-ui.jsx';
+import { Avatar, Brand, Empty, ErrorNotice, Experience, Field, formatDate, Heading, LinkButton, Loading, money, Rating, ShiftCard, Station, statusText } from './beauty-ui.jsx';
 
 export function Welcome({ choose, browse }) {
-  return <div className="welcome">
-    <section className="welcome-hero">
-      <div className="welcome-copy"><Brand /><p className="eyebrow">БЬЮТИ-СМЕНЫ В МОСКВЕ</p>
-        <h1>Своя смена.<br />Своё время.</h1><p>Находите подработку в салонах рядом или приглашайте мастеров на свободные смены.</p>
-      </div>
-      <img className="welcome-photo" src="/studio.webp" alt="Мастер укладывает волосы в салоне" fetchPriority="high" />
-    </section>
-    <section className="role-section" aria-labelledby="role-heading">
-      <h2 id="role-heading">Как вы будете пользоваться AlaUlu?</h2>
-      <div className="role-cards">
-        <button className="role-card" type="button" onClick={() => choose('master')}><span className="tile-icon"><Icon name="sparkles" size={26} /></span><span><strong>Я мастер</strong><small>Ищу смены в салонах</small></span><Icon name="arrow" size={20} /></button>
-        <button className="role-card" type="button" onClick={() => choose('salon')}><span className="tile-icon"><Icon name="salon" size={26} /></span><span><strong>У меня салон</strong><small>Ищу мастеров на смену</small></span><Icon name="arrow" size={20} /></button>
-      </div>
-      <LinkButton onClick={browse} icon="search">Посмотреть смены</LinkButton>
-    </section>
-  </div>;
+  return <section className="welcome" aria-label="Выбор роли в AlaUlu">
+    <div className="welcome-brand"><Brand /></div>
+    <div className="role-cards">
+      <button className="role-card" type="button" onClick={() => choose('master')}>
+        <span className="role-icon"><Icon name="sparkles" size={34} /></span>
+        <span><strong>Я мастер</strong><small>Ищу смену в салоне</small></span>
+      </button>
+      <button className="role-card" type="button" onClick={() => choose('salon')}>
+        <span className="role-icon"><Icon name="salon" size={34} /></span>
+        <span><strong>У меня салон</strong><small>Ищу мастеров на смену</small></span>
+      </button>
+    </div>
+    <LinkButton onClick={browse} icon="search">Посмотреть смены</LinkButton>
+  </section>;
 }
 
-export function Login({ botName, launchError, ready }) {
+export function Login({ botName, launchError, ready, retry }) {
   return <Empty icon="user" title="Войдите через Telegram">
     <p>{ready ? 'Откройте Mini App через меню бота AlaUlu, чтобы создать профиль и работать со сменами.' : 'Подключаем Telegram…'}</p>
     <ErrorNotice message={launchError} />
+    {retry && <LinkButton onClick={retry}>Повторить подключение</LinkButton>}
     {botName && ready && <a className="button primary" href={`https://t.me/${encodeURIComponent(botName.replace(/^@/, ''))}`}>Открыть бота</a>}
   </Empty>;
 }
 
-export function Discover({ api, revision, openShift, filters, setFilters, publish }) {
-  const [calendar, setCalendar] = useState(false);
+export function Discover({ api, revision, openShift, filters, setFilters, publish, onPick }) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
   const suffix = query.size ? `?${query}` : '';
   const result = useApiResource(api, `shifts${suffix}`, revision);
@@ -48,15 +47,11 @@ export function Discover({ api, revision, openShift, filters, setFilters, publis
     setExtra({ suffix, base: result.data, items: items.slice(result.data.shifts.length).concat(page.shifts), next: page.nextOffset });
   });
   return <>
-    <section className="discover-heading">
-      <Brand />
-      <Heading title="Найдите свою смену" eyebrow="МОСКВА">Выберите метро и удобную дату.</Heading>
-    </section>
-    <div className="filters panel">
-      <MetroFields {...filters} onChange={(line, station) => setFilters({ ...filters, line, station })} />
-      <div className="date-field"><label className="field"><span>Дата смены</span>
-        <button className="select-button" type="button" aria-expanded={calendar} aria-controls={calendar ? 'dates' : undefined} onClick={() => setCalendar(!calendar)}><Icon name="calendar" size={19} />{filters.day ? formatDate(filters.day) : 'Любая дата'}</button>
-      </label>{calendar && <div id="dates"><Calendar selected={filters.day} onChange={day => setFilters({ ...filters, day })} onClose={() => setCalendar(false)} /></div>}</div>
+    <header className="discover-heading"><h1>Смены</h1><span>Москва</span></header>
+    <div className="filters" aria-label="Фильтры смен">
+      <MetroFilterFields value={filters} onPick={onPick} onChange={value => setFilters({ ...filters, ...value })} optional />
+      <PickerField title="Дата смены" value={filters.day ? formatDate(filters.day) : 'Любая дата'} icon="calendar"
+        onClick={() => onPick({ kind: 'date', value: filters.day, optional: true, onSelect: day => setFilters({ ...filters, day }) })} />
     </div>
     <div className="section-heading"><h2>Доступные смены</h2>{query.size > 0 && <LinkButton onClick={() => setFilters({ line: '', station: '', day: '' })}>Сбросить фильтры</LinkButton>}</div>
     {result.loading ? <Loading /> : result.error ? <ErrorNotice message={result.error} /> : items.length ? <div className="shift-grid">{items.map(shift => <ShiftCard key={shift.id} shift={shift} onClick={() => openShift(shift.id)} />)}</div> : (
@@ -70,41 +65,19 @@ export function Discover({ api, revision, openShift, filters, setFilters, publis
   </>;
 }
 
-function useAction(handle) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const running = useRef(false);
-  async function run(value) {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      await handle(value);
-    } catch (cause) {
-      setError(cause.message || 'Попробуйте ещё раз.');
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  }
-  return { busy, error, run };
-}
-
-function Field({ name, label, multiline, ...props }) {
-  return <label className="field"><span>{label}</span>{multiline ? <textarea name={name} rows={3} {...props} /> : <input name={name} {...props} />}</label>;
-}
-
 function submit(event, action) {
   event.preventDefault();
   action(Object.fromEntries(new FormData(event.currentTarget)));
 }
 
-export function Publish({ api, profile, onDone }) {
+export function Publish({ api, profile, onDone, onPick }) {
   const [metro, setMetro] = useState({ line: '', station: '' });
+  const [day, setDay] = useState('');
   const [key] = useState(() => globalThis.crypto?.randomUUID?.());
   const sending = useAction(async input => {
-    const shift = await api('shifts', { ...input, key });
+    if (!metro.station) throw new Error('Выберите станцию метро.');
+    if (!day) throw new Error('Выберите дату смены.');
+    const shift = await api('shifts', { ...input, key, day, station: metro.station });
     onDone(shift);
   });
   return <div className="form-page">
@@ -112,9 +85,9 @@ export function Publish({ api, profile, onDone }) {
     <form className="panel form-panel" onSubmit={event => submit(event, sending.run)}>
       <Field name="title" label="Название смены" placeholder="Например, мастер маникюра" required minLength={3} maxLength={110} />
       <div className="form-grid">
-        <MetroFields {...metro} onChange={(line, station) => setMetro({ line, station })} required />
+        <MetroFilterFields value={metro} onPick={onPick} onChange={setMetro} />
         <Field name="address" label="Адрес в Москве" defaultValue={profile.address} required minLength={3} maxLength={200} />
-        <Field name="day" label="Дата" type="date" min={todayMoscow()} required />
+        <PickerField title="Дата смены" value={day ? formatDate(day) : 'Выбрать дату'} icon="calendar" onClick={() => onPick({ kind: 'date', value: day, onSelect: setDay })} />
         <Field name="start" label="Начало" type="time" required defaultValue="10:00" />
         <Field name="end" label="Окончание" type="time" required defaultValue="18:00" />
         <Field name="pay" label="Оплата за смену, ₽" type="number" min="0" max="1000000" placeholder="По договорённости" />
@@ -126,88 +99,6 @@ export function Publish({ api, profile, onDone }) {
       <button className="button primary" disabled={sending.busy}>{sending.busy ? 'Публикуем…' : 'Опубликовать смену'}</button>
     </form>
   </div>;
-}
-
-async function resizePhoto(file) {
-  if (!file.type.startsWith('image/') || file.size > 15_000_000) throw new Error('Выберите изображение размером до 15 МБ.');
-  const source = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    image.src = source;
-    await image.decode();
-    const scale = Math.min(1, 768 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const drawing = canvas.getContext('2d');
-    if (!drawing) throw new Error('Не удалось подготовить изображение.');
-    drawing.fillStyle = '#fff';
-    drawing.fillRect(0, 0, canvas.width, canvas.height);
-    drawing.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const bytes = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
-    if (!bytes || bytes.size > 800000) throw new Error('Попробуйте выбрать фото меньшего размера.');
-    return bytes;
-  } catch (cause) {
-    if (cause.name === 'EncodingError') throw new Error('Не удалось открыть фото. Попробуйте JPG, PNG или WebP.');
-    throw cause;
-  } finally {
-    URL.revokeObjectURL(source);
-  }
-}
-
-export function ProfileForm({ api, user, profile, role, onDone }) {
-  const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState('');
-  useEffect(() => {
-    if (!file) { setPreview(''); return; }
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  const sending = useAction(async input => {
-    const bytes = file && await resizePhoto(file);
-    let saved = await api('me', { ...input, role });
-    if (bytes) saved = await api('photo', bytes);
-    onDone(saved);
-  });
-  const master = role === 'master';
-  const name = profile?.name || (master ? user?.name : '');
-  return <div className="form-page">
-    <Heading title={profile ? 'Редактировать профиль' : 'Создайте профиль'} eyebrow={roles[role]}>{master ? 'Салоны увидят ваш опыт и навыки.' : 'Мастера увидят информацию о вашем салоне.'}</Heading>
-    <form className="panel form-panel" onSubmit={event => submit(event, sending.run)}>
-      <div className="photo-field"><Avatar name={name} src={preview || profile?.photo || user?.photo} large />
-        <label className="button secondary upload"><Icon name="picture" size={20} /><span>{file ? 'Выбрать другое фото' : 'Добавить фото'}</span>
-          <input aria-label="Загрузить фото профиля" type="file" accept="image/jpeg,image/png,image/webp" onChange={event => setFile(event.target.files[0] || null)} />
-        </label></div>
-      <Field name="name" label={master ? 'Имя мастера' : 'Название салона'} defaultValue={name} required minLength={2} maxLength={100} />
-      {master ? <><Field name="experience" label="Стаж в годах" type="number" min="0" max="70" defaultValue={profile?.experience ?? 0} required />
-        <Field name="skills" label="Специализация и навыки" multiline required minLength={2} maxLength={500} defaultValue={profile?.skills} placeholder="Например, колористика и укладки" /></> :
-        <Field name="address" label="Адрес салона" required minLength={3} maxLength={200} defaultValue={profile?.address} placeholder="Москва, улица и номер дома" />}
-      <Field name="description" label={master ? 'О себе' : 'О салоне'} multiline maxLength={1000} defaultValue={profile?.description} />
-      <ErrorNotice message={sending.error} />
-      <button className="button primary" disabled={sending.busy}>{sending.busy ? 'Сохраняем…' : 'Сохранить профиль'}</button>
-    </form>
-  </div>;
-}
-
-export function PublicProfile({ data, edit }) {
-  return <section className="detail-page">
-    <div className="profile-head panel"><Avatar name={data.name} src={data.photo} large /><div>
-      <p className="eyebrow">{roles[data.role]}</p><h1>{data.name}</h1>
-      <div className="profile-meta"><Rating value={data.rating} count={data.review_count} /><Experience years={data.experience} /></div>
-    </div></div>
-    {edit && <button className="button secondary" type="button" onClick={edit}>Редактировать профиль</button>}
-    <div className="panel details">
-      {data.address && <p className="with-icon"><Icon name="pin" size={19} />{data.address}</p>}
-      {data.skills && <><h2>Специализация</h2><p className="multiline">{data.skills}</p></>}
-      {data.description && <><h2>{data.role === 'master' ? 'О себе' : 'О салоне'}</h2><p className="multiline">{data.description}</p></>}
-      <h2>Отзывы</h2>
-      {data.reviews?.length ? <div className="reviews">{data.reviews.map(review => <article key={`${review.author_id}-${review.created_at}`}>
-        <div><Avatar name={review.author} src={review.photo} /><strong>{review.author}</strong><span className="rating" aria-label={`Оценка ${review.stars} из 5`}><Icon name="star" size={16} />{review.stars}</span></div>
-        <p className="multiline">{review.comment}</p>
-      </article>)}</div> : <p className="muted">Пока без отзывов.</p>}
-    </div>
-  </section>;
 }
 
 export function ShiftDetail({ shift, profile, openProfile, apply, register, work }) {

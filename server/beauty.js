@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { findStation, metroLines, isDate } from '../lib/metro.js';
+import { specialties, specialtyLabel } from '../lib/specialties.js';
 import { transaction } from './postgres.js';
 
 export function requireValue(condition, message, status = 400) {
@@ -26,7 +27,7 @@ function whole(value, min, max, label) {
 }
 
 const image = `CASE WHEN p.photo_version IS NULL THEN p.photo_url ELSE '/api/photos/' || p.id::text || '?v=' || p.photo_version::text END`;
-const profileSummary = `p.id, p.role, p.name, p.description, p.skills, p.experience, p.address, ${image} AS photo`;
+const profileSummary = `p.id, p.role, p.name, p.description, p.skills, p.specialties, p.extra_skills, p.experience, p.address, ${image} AS photo`;
 const withRating = `LEFT JOIN LATERAL (SELECT avg(stars)::float AS rating, count(*)::int AS review_count FROM beauty_reviews WHERE target_id = p.id) r ON true`;
 const publicProfile = `SELECT ${profileSummary}, r.rating, r.review_count FROM beauty_profiles p ${withRating}`;
 const timeFields = `s.starts_at, s.ends_at, s.station_id, s.line_id,
@@ -44,24 +45,50 @@ async function ownProfile(db, user) {
   return user && one(db, `${publicProfile} WHERE p.user_id = $1`, [user.id]);
 }
 
+function skillFields(input, master) {
+  if (!master) return { selected: [], extra: '', skills: '' };
+  if (input.specialties === undefined) {
+    const skills = text(input.skills, { label: 'Навыки', min: 2, max: 500 });
+    return { selected: [], extra: skills, skills };
+  }
+  requireValue(Array.isArray(input.specialties) && input.specialties.length <= specialties.length &&
+    input.specialties.every(specialtyLabel), 'Выберите специализации из списка.');
+  const selected = [...new Set(input.specialties)];
+  const extra = text(input.extraSkills, { label: 'Другие навыки', max: 500 });
+  requireValue(selected.length || extra.length >= 2, 'Выберите специализацию или добавьте свои навыки.');
+  return { selected, extra, skills: [...selected.map(specialtyLabel), extra].filter(Boolean).join(', ') };
+}
+
 async function saveProfile(db, user, input) {
   requireValue(['salon', 'master'].includes(input.role), 'Выберите роль.');
   const master = input.role === 'master';
+  const { selected, extra, skills } = skillFields(input, master);
   const values = [randomUUID(), user.id, input.role,
     text(input.name, { label: 'Имя или название', min: 2, max: 100 }),
     text(input.description, { label: 'О себе', max: 1000 }),
-    master ? text(input.skills, { label: 'Навыки', min: 2, max: 500 }) : '',
+    skills,
     master ? whole(input.experience, 0, 70, 'Стаж') : null,
-    master ? '' : text(input.address, { label: 'Адрес салона', min: 3, max: 200 }), user.photo || ''];
+    master ? '' : text(input.address, { label: 'Адрес салона', min: 3, max: 200 }), user.photo || '', selected, extra];
   return transaction(db, async client => {
     await client.query('INSERT INTO users (id, name, photo) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING', [user.id, user.name, user.photo || '']);
-    const saved = await one(client, `INSERT INTO beauty_profiles (id, user_id, role, name, description, skills, experience, address, photo_url)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (user_id) DO UPDATE SET name=EXCLUDED.name,
-      description=EXCLUDED.description, skills=EXCLUDED.skills, experience=EXCLUDED.experience, address=EXCLUDED.address
+    const saved = await one(client, `INSERT INTO beauty_profiles (id, user_id, role, name, description, skills, experience, address, photo_url, specialties, extra_skills)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (user_id) DO UPDATE SET name=EXCLUDED.name,
+      description=EXCLUDED.description, skills=EXCLUDED.skills, experience=EXCLUDED.experience, address=EXCLUDED.address,
+      specialties=EXCLUDED.specialties, extra_skills=EXCLUDED.extra_skills
       WHERE beauty_profiles.role = EXCLUDED.role RETURNING id`, values);
     conflict(saved, 'Роль закреплена за этим профилем.');
     return ownProfile(client, user);
   });
+}
+
+function receivedReviews(db, id) {
+  return many(db, `SELECT v.application_id, v.stars, v.comment, v.created_at, p.id AS author_id, p.name AS author, ${image} AS photo
+    FROM beauty_reviews v JOIN beauty_profiles p ON p.id=v.author_id WHERE v.target_id=$1 ORDER BY v.created_at DESC LIMIT 50`, [id]);
+}
+
+function writtenReviews(db, id) {
+  return many(db, `SELECT v.application_id, v.stars, v.comment, v.created_at, p.id AS target_id, p.name AS target, ${image} AS photo
+    FROM beauty_reviews v JOIN beauty_profiles p ON p.id=v.target_id WHERE v.author_id=$1 ORDER BY v.created_at DESC LIMIT 50`, [id]);
 }
 
 async function search(db, query) {
@@ -225,8 +252,7 @@ export async function beauty(db, { method, path, query, user, body }) {
   if (method === 'GET' && resource === 'profiles' && id && !action) {
     const profile = await one(db, `${publicProfile} WHERE p.id=$1`, [id]);
     missing(profile, 'Профиль не найден.');
-    const reviews = await many(db, `SELECT v.stars, v.comment, v.created_at, p.id AS author_id, p.name AS author, ${image} AS photo
-      FROM beauty_reviews v JOIN beauty_profiles p ON p.id=v.author_id WHERE v.target_id=$1 ORDER BY v.created_at DESC LIMIT 50`, [id]);
+    const reviews = await receivedReviews(db, id);
     return { ...profile, reviews };
   }
   if (method === 'GET' && resource === 'shifts' && id && !action) {
@@ -242,6 +268,10 @@ export async function beauty(db, { method, path, query, user, body }) {
   const profile = await ownProfile(db, user);
   requireValue(profile, 'Сначала заполните профиль.', 403);
   const role = expected => requireValue(profile.role === expected, 'Это действие недоступно для вашей роли.', 403);
+  if (method === 'GET' && resource === 'account' && !id) {
+    const [reviews, written_reviews] = await Promise.all([receivedReviews(db, profile.id), writtenReviews(db, profile.id)]);
+    return { ...profile, reviews, written_reviews };
+  }
   if (method === 'GET' && resource === 'work' && !id) return myShifts(db, profile);
   if (method === 'POST' && resource === 'shifts' && !id) { role('salon'); return publish(db, profile, await body()); }
   if (method === 'POST' && resource === 'shifts' && action === 'apply') { role('master'); return apply(db, id, profile); }

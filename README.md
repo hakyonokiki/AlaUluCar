@@ -33,6 +33,33 @@ docker compose up --build -d
 
 Compose запускает `web` и `db`. PostgreSQL использует именованный том `postgres` и доступен приложению по внутренней сети Compose. Веб-контейнер автоматически применяет миграции перед запуском Next.js.
 
+### Как проверить том в Dokploy
+
+Откройте сервис **Docker Compose** и проверьте, что он разворачивает `compose.yaml` именно из этого проекта. Том уже объявлен в файле. Docker создаёт его при первом деплое с именем вида `<проект>_postgres`. Хранилище профилей и фото находится в `db`, поэтому отдельный том для `web` не требуется. [Тома в Dokploy](https://docs.dokploy.com/docs/core/volume-backups)
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    volumes:
+      - postgres:/var/lib/postgresql
+
+volumes:
+  postgres:
+```
+
+На сервере Dokploy найдите контейнер `db` вашего проекта и подставьте его имя вместо `ИМЯ_DB`.
+
+```sh
+docker ps --filter label=com.docker.compose.service=db --format '{{.Names}}'
+docker inspect ИМЯ_DB --format '{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}'
+docker exec ИМЯ_DB psql -U alaulucar -d alaulucar -c 'SELECT count(*) FROM beauty_profiles;'
+```
+
+В выводе `docker inspect` должна быть строка вида `volume <проект>_postgres /var/lib/postgresql`. Это путь данных для образа `postgres:18`. При обновлениях используйте тот же Compose-проект и имя тома. Команда `docker compose down -v` удаляет том вместе с данными. [Документация Docker для PostgreSQL 18](https://docs.docker.com/guides/postgresql/immediate-setup-and-data-persistence/)
+
+Том обеспечивает сохранность данных при замене контейнера. Если профиль зависает в момент сохранения, проверьте логи `web` и `db` в Dokploy сразу после повторной попытки. При ответе `403` проверьте `APP_ORIGIN`: нужен тот же публичный HTTPS-origin, что в BotFather. При `401` заново откройте Mini App через бота и проверьте его токен. Если запрос к `beauty_profiles` сообщает, что таблицы нет, проверьте запуск миграций в логах `web`. [Настройки Docker Compose в Dokploy](https://docs.dokploy.com/docs/core/docker-compose)
+
 ## Проверки
 
 ```sh
@@ -41,4 +68,4 @@ npm test
 
 Для проверки миграций и полных сценариев с PostgreSQL задайте `TEST_DATABASE_URL` отдельной тестовой базы с правом создавать схемы. Тест создаёт временную схему с уникальным именем и удаляет её после завершения.
 
-Справочник фильтра хранится в проекте и включает линии московского метро. Названия станций сверены с [данными OpenStreetMap](https://www.openstreetmap.org/copyright) через [список Moscow Metro Map](https://github.com/mangtronix/moscow_metro_p5).
+Справочник фильтра хранится в проекте и включает линии метро Москвы, МЦК и пять открытых станций Рублёво-Архангельской линии. [Официальная схема](https://t.mos.ru/metro/map), [открытие 17-й линии](https://transport.mos.ru/mostrans/all_news/131498), [графитовый цвет линии](https://mosmetro.ru/news/details/10521). Первоначальный список станций сверяли с [данными OpenStreetMap](https://www.openstreetmap.org/copyright) через [Moscow Metro Map](https://github.com/mangtronix/moscow_metro_p5).

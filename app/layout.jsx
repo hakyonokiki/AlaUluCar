@@ -2,8 +2,7 @@ import '../public/styles.css';
 
 export const metadata = {
   title: 'AlaUlu — смены для бьюти-мастеров',
-  description: 'Находите смены в салонах Москвы или приглашайте мастеров в свою команду.',
-  icons: { icon: '/favicon.svg' }
+  description: 'Находите смены в салонах Москвы или приглашайте мастеров в свою команду.'
 };
 
 export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#fbf7f4' };
